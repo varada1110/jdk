@@ -239,7 +239,7 @@ bool AOTCodeCache::maybe_dumping_code() {
 // Initially they are called during AOT flags parsing and finalized
 // in AOTCodeCache::initialize().
 void AOTCodeCache::enable_caching() {
-#if defined(ZERO) || !(defined(AMD64) || defined(AARCH64) || defined(RISCV64))
+#if defined(ZERO) || !(defined(AMD64) || defined(AARCH64) || defined(RISCV64) || defined(PPC64))
   load_info_log().print_cr("AOT Code Cache is not supported on this platform");
   disable_caching();
 #else
@@ -3332,6 +3332,7 @@ bool AOTCodeCache::write_relocations(CodeBlob& code_blob, RelocIterator& iter,
       case relocInfo::runtime_call_w_cp_type:
         log_debug(aot, codecache, reloc)("runtime_call_w_cp_type relocation is not implemented");
         return false;
+#if !defined(PPC64)	
       case relocInfo::trampoline_stub_type: {
         address dest = ((trampoline_stub_Relocation*)iter.reloc())->destination();
         int id = _table->id_for_address(dest, iter, &code_blob, true /* assert_for_unknown_address */);
@@ -3341,6 +3342,7 @@ bool AOTCodeCache::write_relocations(CodeBlob& code_blob, RelocIterator& iter,
         reloc_data.at_put(idx, id);
         break;
       }
+#endif				
       case relocInfo::address_stub_type: {
         address dest = iter.address_stub_reloc()->destination();
         int id = _table->id_for_address(dest, iter, &code_blob, true /* assert_for_unknown_address */);

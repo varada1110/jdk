@@ -4027,15 +4027,7 @@ class StubGenerator: public StubCodeGenerator {
 // order of the elements in a vector initialization.
 #define ARRAY_TO_LXV_ORDER(e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15) e15, e14, e13, e12, e11, e10, e9, e8, e7, e6, e5, e4, e3, e2, e1, e0
 
-  //
-  // Base64 decodeBlock intrinsic
-  address generate_base64_decodeBlock() {
-    __ align(CodeEntryAlignment);
-    StubId stub_id = StubId::stubgen_base64_decodeBlock_id;
-    StubCodeMark mark(this, stub_id);
-    address start   = __ function_entry();
-
-    typedef struct {
+typedef struct {
       signed char offsetLUT_val[16];
       signed char offsetLUT_URL_val[16];
       unsigned char maskLUT_val[16];
@@ -4052,9 +4044,9 @@ class StubGenerator: public StubCodeGenerator {
       unsigned char pack_lshift_val[16];
       unsigned char pack_rshift_val[16];
       unsigned char pack_permute_val[16];
-    } constant_block;
+    } base64_decode_constant_block;
 
-    alignas(16) static const constant_block const_block = {
+    alignas(16) static inline const base64_decode_constant_block _base64_decode_const_block = {
 
       .offsetLUT_val = {
         ARRAY_TO_LXV_ORDER(
@@ -4149,6 +4141,15 @@ class StubGenerator: public StubCodeGenerator {
          8,  9, 10,
         12, 13, 14 ) }
     };
+  //
+  // Base64 decodeBlock intrinsic
+  address generate_base64_decodeBlock() {
+    __ align(CodeEntryAlignment);
+    StubId stub_id = StubId::stubgen_base64_decodeBlock_id;
+    StubCodeMark mark(this, stub_id);
+    address start   = __ function_entry();
+    
+    typedef base64_decode_constant_block constant_block;
 
     const unsigned block_size = 16;  // number of bytes to process in each pass through the loop
     const unsigned block_size_shift = 4;
@@ -4251,7 +4252,8 @@ class StubGenerator: public StubCodeGenerator {
     __ clrldi(dp, dp, 32);
 
     // Load constant vec registers that need to be loaded from memory
-    __ load_const_optimized(const_ptr, (address)&const_block, tmp_reg);
+    AddressLiteral decode_block_addr((address)&_base64_decode_const_block, relocInfo::external_word_type);
+    __ load_const(const_ptr, decode_block_addr, tmp_reg);
     __ lxv(bitposLUT, BLK_OFFSETOF(bitposLUT_val), const_ptr);
     __ lxv(pack_rshift->to_vsr(), BLK_OFFSETOF(pack_rshift_val), const_ptr);
     __ lxv(pack_lshift->to_vsr(), BLK_OFFSETOF(pack_lshift_val), const_ptr);
@@ -4615,16 +4617,7 @@ class StubGenerator: public StubCodeGenerator {
     __ vcmpgtub(gt_31, expanded, vec_31s);                                 \
     __ vsel(expanded, encoded_00_31, encoded_32_63, gt_31);
 
-// Intrinsic function prototype in Base64.java:
-// private void encodeBlock(byte[] src, int sp, int sl, byte[] dst, int dp, boolean isURL) {
-
-  address generate_base64_encodeBlock() {
-    __ align(CodeEntryAlignment);
-    StubId stub_id = StubId::stubgen_base64_encodeBlock_id;
-    StubCodeMark mark(this, stub_id);
-    address start   = __ function_entry();
-
-    typedef struct {
+typedef struct {
       unsigned char expand_permute_val[16];
       unsigned char expand_rshift_val[16];
       unsigned char expand_rshift_mask_val[16];
@@ -4635,9 +4628,9 @@ class StubGenerator: public StubCodeGenerator {
       unsigned char base64_32_47_val[16];
       unsigned char base64_48_63_val[16];
       unsigned char base64_48_63_URL_val[16];
-    } constant_block;
+    } base64_encode_constant_block;
 
-    alignas(16) static const constant_block const_block = {
+    alignas(16) static inline const base64_encode_constant_block _base64_encode_const_block = {
       .expand_permute_val = {
         ARRAY_TO_LXV_ORDER(
         0,  4,  5,  6,
@@ -4694,6 +4687,15 @@ class StubGenerator: public StubCodeGenerator {
         'w','x','y','z','0','1','2','3','4','5','6','7','8','9','-','_' ) }
     };
 
+// Intrinsic function prototype in Base64.java:
+// private void encodeBlock(byte[] src, int sp, int sl, byte[] dst, int dp, boolean isURL) {
+
+  address generate_base64_encodeBlock() {
+    __ align(CodeEntryAlignment);
+    StubId stub_id = StubId::stubgen_base64_encodeBlock_id;
+    StubCodeMark mark(this, stub_id);
+    address start   = __ function_entry();
+    typedef base64_encode_constant_block constant_block;
     // Number of bytes to process in each pass through the main loop.
     // 12 of the 16 bytes from each lxv are encoded to 16 Base64 bytes.
     const unsigned block_size = 12;
@@ -4761,7 +4763,8 @@ class StubGenerator: public StubCodeGenerator {
     __ clrldi(isURL, isURL, 32);
 
     // load up the constants
-    __ load_const_optimized(const_ptr, (address)&const_block, tmp_reg);
+    AddressLiteral encode_block_addr((address)&_base64_encode_const_block, relocInfo::external_word_type);
+    __ load_const(const_ptr, encode_block_addr, tmp_reg);
     __ lxv(expand_permute,               BLK_OFFSETOF(expand_permute_val),     const_ptr);
     __ lxv(expand_rshift->to_vsr(),      BLK_OFFSETOF(expand_rshift_val),      const_ptr);
     __ lxv(expand_rshift_mask->to_vsr(), BLK_OFFSETOF(expand_rshift_mask_val), const_ptr);
@@ -5314,9 +5317,28 @@ void generate_lookup_secondary_supers_table_stub() {
       break;
     };
   }
+
+
+#if INCLUDE_CDS
+  static void init_AOTAddressTable(GrowableArray<address>& external_addresses) {
+    // external data defined in this file
+#define ADD(addr) external_addresses.append((address)(addr));
+#ifdef VM_LITTLE_ENDIAN
+    ADD(&_base64_decode_const_block);
+    ADD(&_base64_encode_const_block);
+#endif
+#undef ADD
+    //init_AOTAddressTable_sha(external_addresses);
+  }
+#endif // INCLUDE_CDS
 };
 
 void StubGenerator_generate(CodeBuffer* code, BlobId blob_id, AOTStubData *stub_data) {
   StubGenerator g(code, blob_id, stub_data);
 }
 
+#if INCLUDE_CDS
+void StubGenerator_init_AOTAddressTable(GrowableArray<address>& addresses) {
+  StubGenerator::init_AOTAddressTable(addresses);
+}
+#endif // INCLUDE_CDS

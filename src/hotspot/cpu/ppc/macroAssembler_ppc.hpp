@@ -708,6 +708,8 @@ class MacroAssembler: public Assembler {
   void fast_lock(Register box, Register obj, Register t1, Register t2, Label& slow);
   void fast_unlock(Register obj, Register t1, Label& slow);
 
+  void load_aotrc_address(Register reg, address a);
+
   // allocation (for C1)
   void tlab_allocate(
     Register obj,                      // result: pointer to object after successful allocation

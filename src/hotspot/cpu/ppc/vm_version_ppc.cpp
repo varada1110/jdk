@@ -47,6 +47,7 @@
 
 bool VM_Version::_is_determine_features_test_running = false;
 uint64_t VM_Version::_dscr_val = 0;
+const char* VM_Version::_features_names[num_features] = { nullptr };
 
 #define MSG(flag)   \
   if (flag && !FLAG_IS_DEFAULT(flag))                                  \
@@ -55,7 +56,9 @@ uint64_t VM_Version::_dscr_val = 0;
                   "         -XX:+" #flag " will be disabled!\n");
 
 void VM_Version::initialize() {
-
+  _features_names[mfdscr] = "mfdscr";
+  _features_names[darn]   = "darn";
+  _features_names[brw]    = "brw";	
   // Test which instructions are supported and measure cache line size.
   determine_features();
 
@@ -69,6 +72,8 @@ void VM_Version::initialize() {
       FLAG_SET_ERGO(PowerArchitecturePPC64, 8);
     }
   }
+  if (PowerArchitecturePPC64 < 10) _features &= ~(uint64_t)brw_m;
+  if (PowerArchitecturePPC64 <  9) _features &= ~(uint64_t)darn_m;
 
   bool PowerArchitecturePPC64_ok = false;
   switch (PowerArchitecturePPC64) {
@@ -526,6 +531,64 @@ void VM_Version::determine_features() {
   _L1_data_cache_line_size = VM_Version::get_dcache_line_size();
   assert(_L1_data_cache_line_size >= DEFAULT_CACHE_LINE_SIZE,
          "processors with smaller cache line size are no longer supported");
+}
+
+void VM_Version::insert_features_names(uint64_t features, stringStream& ss) {
+  int i = 0;
+  ss.join([&]() {
+    const char* str = nullptr;
+    while ((i < num_features) && (str == nullptr)) {
+      if ((features & (1ULL << i)) != 0) {
+        str = _features_names[i];
+      }
+      i += 1;
+    }
+    return str;
+  }, ", ");
+}
+
+void VM_Version::get_cpu_features_name(void* features_buffer, stringStream& ss) {
+  assert(is_aligned(buf, cpu_features_alignment()), "sanity check");
+  uint64_t features = *(uint64_t*)features_buffer;
+  insert_features_names(features, ss);
+}
+
+void VM_Version::get_missing_features_name(void* features_set1, void* features_set2, stringStream& ss) {
+  assert(is_aligned(features_set1, cpu_features_alignment()), "sanity check");
+  assert(is_aligned(features_set2, cpu_features_alignment()), "sanity check");
+  uint64_t vm_features_set1 = *(uint64_t*)features_set1;
+  uint64_t vm_features_set2 = *(uint64_t*)features_set2;
+  int i = 0;
+  ss.join([&]() {
+    const char* str = nullptr;
+    while ((i < num_features) && (str == nullptr)) {
+      if (((vm_features_set1 >> i) & 1) && !((vm_features_set2 >> i) & 1)) {
+        str = _features_names[i];
+      }
+      i += 1;
+    }
+    return str;
+  }, ", ");
+}
+
+int VM_Version::cpu_features_size() {
+  return sizeof(_features);  // sizeof(uint64_t) = 8
+}
+
+void VM_Version::store_cpu_features(void* buf) {
+  assert(is_aligned(buf, cpu_features_alignment()), "sanity check");	
+  *(uint64_t*)buf = _features;
+}
+
+bool VM_Version::verify_aot_code_cache_features(void* features_buffer) {
+  assert(is_aligned(features_buffer, cpu_features_alignment()), "sanity check");
+  uint64_t features_to_test = *(uint64_t*)features_buffer;
+  if (_features == features_to_test) {
+	 fprintf(stderr, "Returned true");
+  } else {
+	  fprintf(stderr,"returned false");
+  }
+  return _features == features_to_test;
 }
 
 // Configure Data Stream Control Register.

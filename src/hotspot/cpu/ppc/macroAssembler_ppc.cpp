@@ -3143,6 +3143,45 @@ void MacroAssembler::get_vm_result_metadata(Register metadata_result) {
 
 Register MacroAssembler::encode_klass_not_null(Register dst, Register src) {
   Register current = (src != noreg) ? src : dst; // Klass is in dst if no src provided.
+  
+  if (AOTCodeCache::is_on_for_dump()) {
+    assert(CompressedKlassPointers::shift() == ArchiveBuilder::precomputed_narrow_klass_shift(),
+              "unexpected compressed klass shift!");
+    // We are generating code during AOT buildup that will run in *future* processes
+    // with likely different encoding settings. Load the encoding base dynamically
+    // through a relocatable external address. Only the base can differ, the shift
+    // is the standard precomputed shift.
+    // Only dst and R0 are used as temporaries: callers (e.g. the interpreter) keep
+    // live values in the other scratch registers. R0 can't be the base register
+    // of a load (RA=0 means literal 0), so dst holds the address of the base.
+    if (current == dst) {
+      mr(R0, current);   // Preserve the klass, dst is needed for the base.
+      current = R0;
+    }
+    AddressLiteral base_addr_lit((address)CompressedKlassPointers::base_addr(), relocInfo::external_word_type);
+    load_const(dst, base_addr_lit);
+    ld(dst, 0, dst);
+    subf(dst, dst, current); // dst = current - base
+    current = dst;
+    if (CompressedKlassPointers::shift() != 0) {
+      srdi(dst, current, CompressedKlassPointers::shift());
+      current = dst;
+    }
+    return current;
+  }
+  //if (AOTCodeCache::is_on_for_dump()) {
+    //assert(CompressedKlassPointers::shift() == ArchiveBuilder::precomputed_narrow_klass_shift(),
+      //        "unexpected compressed klass shift!");
+   // load_const_optimized(R0, CompressedKlassPointers::base_addr());
+   // ld(R0, 0, R0);
+   // subf(dst, R0, current);
+  //  current = dst;
+    //if (CompressedKlassPointers::shift() != 0) {
+      //srdi(dst, current, CompressedKlassPointers::shift());
+     // current = dst;
+   // }
+   // return current;
+ // }  
   if (CompressedKlassPointers::base() != nullptr) {
     // Use dst as temp if it is free.
     sub_const_optimized(dst, current, CompressedKlassPointers::base(), R0);
@@ -3179,6 +3218,29 @@ void MacroAssembler::decode_klass_not_null(Register dst, Register src) {
     shifted_src = dst;
     sldi(shifted_src, src, CompressedKlassPointers::shift());
   }
+  if (AOTCodeCache::is_on_for_dump()) {
+    assert(CompressedKlassPointers::shift() == ArchiveBuilder::precomputed_narrow_klass_shift(),
+              "unexpected compressed klass shift!");
+    // Load the encoding base dynamically, see encode_klass_not_null.
+    // Only dst and R0 are used as temporaries.
+    if (shifted_src == dst) {
+      mr(R0, shifted_src); // Preserve the shifted klass, dst is needed for the base.
+      shifted_src = R0;
+    }
+    AddressLiteral base_addr_lit((address)CompressedKlassPointers::base_addr(), relocInfo::external_word_type);
+    load_const(dst, base_addr_lit);
+    ld(dst, 0, dst);
+    add(dst, shifted_src, dst); // dst = shifted_src + base
+    return;
+  }
+ // if (AOTCodeCache::is_on_for_dump()) {
+   // assert(CompressedKlassPointers::shift() == ArchiveBuilder::precomputed_narrow_klass_shift(),
+    //          "unexpected compressed klass shift!");
+   // load_const_optimized(R0, CompressedKlassPointers::base_addr());
+    //ld(R0, 0, R0);
+    //add(dst, shifted_src, R0);
+    //return;
+ // }  
   if (CompressedKlassPointers::base() != nullptr) {
     add_const_optimized(dst, shifted_src, CompressedKlassPointers::base(), R0);
   }
@@ -4676,16 +4738,22 @@ void MacroAssembler::verify_oop_addr(RegisterOrConstant offs, Register base, con
 
 // Call a C-function that prints output.
 void MacroAssembler::stop(int type, const char* msg) {
-  bool msg_present = (msg != nullptr);
-
+  // Skip AOT caching C strings in scratch buffer.
+  const char* str = (code_section()->scratch_emit()) ? msg : AOTCodeCache::add_C_string(msg);
+  bool msg_present = (str != nullptr);
 #ifndef PRODUCT
-  block_comment(err_msg("stop(type %d): %s {", type, msg_present ? msg : "null"));
+  block_comment(err_msg("stop(type %d): %s {", type, msg_present ? str : "null"));
 #else
   block_comment("stop {");
 #endif
-
+  // load msg into R0 so we can access it from the signal handler
+  // ExternalAddress enables saving and restoring via the code cache
+  load_const_optimized(R0, (address)str); 
+  
   if (msg_present) {
-    type |= stop_msg_present;
+    AddressLiteral msg_addr((address)str, relocInfo::external_word_type);
+    load_const(R0, msg_addr);          // fixed-size 5-instruction sequence
+    type |= stop_msg_present;          // message pointer is in R0
   }
   tdi_unchecked(traptoUnconditional, 0/*reg 0*/, type);
   if (msg_present) {
@@ -4973,4 +5041,18 @@ int MacroAssembler::extend_stack_for_value_args(int args_on_stack) {
 
 VMReg MacroAssembler::spill_reg_for(VMReg reg) {
   Unimplemented();
+}
+
+void MacroAssembler::load_aotrc_address(Register reg, address a) {
+#if INCLUDE_CDS
+  assert(AOTRuntimeConstants::contains(a), "address out of range for data area");
+  if (AOTCodeCache::is_on_for_dump()) {
+    // all aotrc field addresses should be registered in the AOTCodeCache address table
+    load_const_optimized(reg, a, R0);
+  } else {
+    li(reg, (uint64_t)a);
+  }
+#else
+  ShouldNotReachHere();
+#endif
 }

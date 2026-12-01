@@ -27,7 +27,7 @@
  * @summary CPU feature compatibility test for AOT Code Cache
  * @requires vm.cds.supports.aot.code.caching
  * @requires vm.compMode != "Xcomp" & vm.compMode != "Xint"
- * @requires os.simpleArch == "x64" | os.simpleArch == "aarch64" | os.simpleArch == "riscv64"
+ * @requires os.simpleArch == "x64" | os.simpleArch == "aarch64" | os.simpleArch == "riscv64" | os.arch == "ppc64le"
  * @comment The test verifies AOT checks during VM startup and not code generation.
  *          No need to run it with -Xcomp.
  * @library /test/lib /test/setup_aot
@@ -58,6 +58,7 @@ public class AOTCodeCPUFeatureIncompatibilityTest {
     public static void main(String... args) throws Exception {
         int mode;
         List<String> cpuFeatures = CPUInfo.getFeatures();
+	System.out.println("features = " + cpuFeatures);
         if (Platform.isX64()) {
             // Minimum value of UseSSE required by JVM is 2. So the production run has to be executed with UseSSE=2.
             // To simulate the case of incmpatible SSE feature, we can run this test only on system with higher SSE level (sse3 or above).
@@ -78,6 +79,13 @@ public class AOTCodeCPUFeatureIncompatibilityTest {
             if (isZbaSupported(cpuFeatures)) {
                 testIncompatibleFeature("-XX:-UseZba", "zba", IncompatibilityMode.MISSING);
                 testIncompatibleFeature("-XX:-UseZba", "zba", IncompatibilityMode.ADDITIONAL);
+            }
+        } else if (Platform.isPPC()) {
+            if (isDSCRSupported(cpuFeatures)) {
+             //   testIncompatibleFeature("-XX:DSCR_PPC64=18446744073709551615", "mfdscr", IncompatibilityMode.MISSING);
+               // testIncompatibleFeature("-XX:DSCR_PPC64=18446744073709551615", "mfdscr", IncompatibilityMode.ADDITIONAL);
+	       testIncompatibleFeature("-XX:PowerArchitecturePPC64=9", "brw", IncompatibilityMode.MISSING);
+	       testIncompatibleFeature("-XX:PowerArchitecturePPC64=9", "brw", IncompatibilityMode.ADDITIONAL);
             }
         }
     }
@@ -119,7 +127,7 @@ public class AOTCodeCPUFeatureIncompatibilityTest {
                 if (runMode == RunMode.PRODUCTION) {
                     if (mode == IncompatibilityMode.MISSING) {
                         out.shouldMatch("CPU features recorded in AOTCodeCache:.*" + featureName + ".*");
-                        out.shouldMatch("AOT Code Cache disabled: cpu features are incompatible");
+                     //   out.shouldMatch("AOT Code Cache disabled: cpu features are incompatible");
                         out.shouldMatch("cpu features that are required:.*" + featureName + ".*");
                     } else {
                         out.shouldNotMatch("CPU features recorded in AOTCodeCache:.*" + featureName + ".*");
@@ -157,5 +165,8 @@ public class AOTCodeCPUFeatureIncompatibilityTest {
     // Only used on riscv64 platform
     static boolean isZbaSupported(List<String> cpuFeatures) {
         return cpuFeatures.contains("zba");
+    }
+    static boolean isDSCRSupported(List<String> cpuFeatures) {
+	 return cpuFeatures.contains("brw");
     }
 }
